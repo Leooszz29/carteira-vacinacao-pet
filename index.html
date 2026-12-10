@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7f4">
+  <meta name="description" content="Carteira de vacinação e prontuário digital do seu pet.">
+  <title>Meu Pet | Carteira de Saúde</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Navegação principal">
+      <a class="brand" href="#" aria-label="Meu Pet, início">
+        <span class="brand-mark" aria-hidden="true">✦</span>
+        <span>pet<span class="brand-light">care</span></span>
+      </a>
+      <div class="side-label">MENU</div>
+      <nav class="side-nav" id="sideNav">
+        <button class="nav-link active" data-tab="overview"><span class="nav-icon">⌂</span> Visão geral</button>
+        <button class="nav-link" data-tab="profile"><span class="nav-icon">♡</span> Perfil do pet</button>
+        <button class="nav-link" data-tab="vaccines"><span class="nav-icon">✚</span> Vacinas</button>
+        <button class="nav-link" data-tab="medications"><span class="nav-icon">◉</span> Remédios</button>
+        <button class="nav-link" data-tab="weight"><span class="nav-icon">⌁</span> Peso</button>
+        <button class="nav-link" data-tab="records"><span class="nav-icon">▤</span> Prontuário</button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="sidebar-note">
+          <span class="note-icon">♡</span>
+          <strong>Cuidado em dia</strong>
+          <p>Um pouquinho de cuidado faz toda a diferença.</p>
+        </div>
+        <div class="side-footer">SEUS DADOS FICAM NO SEU DISPOSITIVO</div>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <div class="mobile-brand"><span class="brand-mark">✦</span><strong>pet<span class="brand-light">care</span></strong></div>
+        <div class="breadcrumb"><span>Meu espaço</span><span class="crumb-dot">/</span><strong id="crumbCurrent">Visão geral</strong></div>
+        <div class="top-actions">
+          <button class="icon-button print-button" id="printButton" title="Imprimir ficha" aria-label="Imprimir ficha">⎙</button>
+          <button class="button button-outline top-add" id="quickAddButton">＋ <span>Adicionar registro</span></button>
+          <button class="avatar-mini" id="topAvatar" aria-label="Abrir perfil do pet">🐶</button>
+        </div>
+      </header>
+
+      <div class="page-wrap">
+        <section class="page-section active" id="tab-overview" aria-labelledby="welcomeTitle">
+          <div class="welcome-row">
+            <div>
+              <p class="eyebrow">QUARTA-FEIRA, <span id="todayDate"></span></p>
+              <h1 id="welcomeTitle">Olá! Como está o <span class="pet-name-text">seu pet</span>? <span class="wave">✦</span></h1>
+              <p class="subtitle">Um resumo carinhoso da saúde do seu melhor amigo.</p>
+            </div>
+            <button class="button button-primary" data-action="add-record">＋ Novo registro</button>
+          </div>
+
+          <div class="alert-grid" id="alertCards"></div>
+          <div class="dashboard-grid">
+            <article class="card pet-summary-card">
+              <div class="card-heading">
+                <div><p class="eyebrow">SEU COMPANHEIRO</p><h2>Perfil do pet</h2></div>
+                <button class="text-button" data-tab-link="profile">Ver perfil <span>→</span></button>
+              </div>
+              <div id="petSummary"></div>
+            </article>
+            <article class="card next-care-card">
+              <div class="card-heading">
+                <div><p class="eyebrow">NÃO DEIXE PASSAR</p><h2>Próximos cuidados</h2></div>
+                <span class="small-icon">♡</span>
+              </div>
+              <div id="upcomingList" class="upcoming-list"></div>
+            </article>
+            <article class="card weight-card">
+              <div class="card-heading">
+                <div><p class="eyebrow">ACOMPANHAMENTO</p><h2>Evolução do peso</h2></div>
+                <button class="text-button" data-tab-link="weight">Ver histórico <span>→</span></button>
+              </div>
+              <div id="weightMiniChart" class="mini-chart"></div>
+            </article>
+            <article class="card emergency-card">
+              <div class="emergency-icon">＋</div>
+              <div class="emergency-content"><p class="eyebrow">SE PRECISAR, ESTÁ AQUI</p><h2>Contatos de emergência</h2><div id="emergencySummary"></div></div>
+              <button class="round-arrow" data-tab-link="profile" aria-label="Editar contatos">→</button>
+            </article>
+          </div>
+          <div class="dashboard-footer"><span>Feito com carinho para quem faz parte da família.</span><span>✦ Petcare</span></div>
+        </section>
+
+        <section class="page-section" id="tab-profile">
+          <div class="section-heading">
+            <div><p class="eyebrow">CONHEÇA SEU COMPANHEIRO</p><h1>Perfil do pet</h1><p class="subtitle">Informações importantes, sempre à mão.</p></div>
+            <button class="button button-primary" data-action="edit-pet">✎ Editar perfil</button>
+          </div>
+          <div id="profileContent"></div>
+        </section>
+
+        <section class="page-section" id="tab-vaccines">
+          <div class="section-heading">
+            <div><p class="eyebrow">PROTEÇÃO E PREVENÇÃO</p><h1>Carteira de vacinas</h1><p class="subtitle">Acompanhe as doses e mantenha tudo em dia.</p></div>
+            <button class="button button-primary" data-action="add-vaccine">＋ Registrar vacina</button>
+          </div>
+          <div id="vaccineStats" class="stat-strip"></div>
+          <div class="card table-card"><div class="list-heading"><div><h2>Histórico de vacinas</h2><p>Datas de aplicação e próximas doses</p></div><div class="list-tools"><input class="search-input" data-search="vaccines" type="search" placeholder="⌕  Buscar vacina" aria-label="Buscar vacina"><select class="filter-select" data-filter="vaccines" aria-label="Filtrar vacinas"><option value="all">Todas</option><option value="overdue">Atrasadas</option><option value="soon">Vencem em breve</option><option value="ok">Em dia</option></select></div></div><div id="vaccineList" class="record-list"></div></div>
+        </section>
+
+        <section class="page-section" id="tab-medications">
+          <div class="section-heading">
+            <div><p class="eyebrow">PROTEÇÃO CONTÍNUA</p><h1>Remédios e prevenção</h1><p class="subtitle">Antipulgas, carrapatos e vermífugos em um só lugar.</p></div>
+            <button class="button button-primary" data-action="add-medication">＋ Registrar medicamento</button>
+          </div>
+          <div class="card table-card"><div class="list-heading"><div><h2>Histórico de medicamentos</h2><p>Reaplicações calculadas automaticamente</p></div><div class="list-tools"><input class="search-input" data-search="medications" type="search" placeholder="⌕  Buscar medicamento" aria-label="Buscar medicamento"><select class="filter-select" data-filter="medications" aria-label="Filtrar medicamentos"><option value="all">Todos</option><option value="overdue">Atrasados</option><option value="soon">Próximos</option><option value="ok">Em dia</option></select></div></div><div id="medicationList" class="record-list"></div></div>
+        </section>
+
+        <section class="page-section" id="tab-weight">
+          <div class="section-heading">
+            <div><p class="eyebrow">CRESCIMENTO E BEM-ESTAR</p><h1>Acompanhamento de peso</h1><p class="subtitle">Uma visão simples da evolução do seu pet.</p></div>
+            <button class="button button-primary" data-action="add-weight">＋ Adicionar pesagem</button>
+          </div>
+          <div class="weight-summary-grid" id="weightStats"></div>
+          <article class="card large-chart-card"><div class="card-heading"><div><p class="eyebrow">HISTÓRICO</p><h2>Evolução do peso</h2></div><span class="chart-unit">Peso em kg</span></div><div id="weightChart" class="large-chart"></div></article>
+          <article class="card table-card weight-history"><div class="list-heading"><div><h2>Pesagens registradas</h2><p>Com idade aproximada na data</p></div></div><div id="weightList" class="record-list"></div></article>
+        </section>
+
+        <section class="page-section" id="tab-records">
+          <div class="section-heading">
+            <div><p class="eyebrow">CUIDADO EM CADA MOMENTO</p><h1>Prontuário</h1><p class="subtitle">Consultas, exames, sintomas e anotações.</p></div>
+            <button class="button button-primary" data-action="add-record">＋ Adicionar ao prontuário</button>
+          </div>
+          <article class="allergy-banner card"><div class="allergy-icon">⚠</div><div><p class="eyebrow">INFORMAÇÃO IMPORTANTE</p><h2>Alergias e restrições</h2><p id="allergyText">Nenhuma alergia ou restrição cadastrada.</p></div><button class="text-button" data-action="edit-pet">Editar perfil <span>→</span></button></article>
+          <div class="card table-card timeline-card"><div class="list-heading"><div><h2>Linha do tempo</h2><p>Todo o histórico de saúde organizado por data.</p></div><div class="list-tools"><input class="search-input" data-search="records" type="search" placeholder="⌕  Buscar no prontuário" aria-label="Buscar no prontuário"><select class="filter-select" data-filter="records" aria-label="Filtrar por categoria"><option value="all">Todas as categorias</option><option value="consultation">Consultas</option><option value="exam">Exames</option><option value="note">Anotações</option></select></div></div><div id="recordTimeline" class="timeline"></div></div>
+        </section>
+      </div>
+      <nav class="mobile-nav" id="mobileNav" aria-label="Navegação mobile">
+        <button class="mobile-nav-link active" data-tab="overview"><span>⌂</span>Início</button>
+        <button class="mobile-nav-link" data-tab="profile"><span>♡</span>Perfil</button>
+        <button class="mobile-nav-link" data-tab="vaccines"><span>✚</span>Vacinas</button>
+        <button class="mobile-nav-link" data-tab="medications"><span>◉</span>Remédios</button>
+        <button class="mobile-nav-link" data-tab="weight"><span>⌁</span>Peso</button>
+        <button class="mobile-nav-link" data-tab="records"><span>▤</span>Prontuário</button>
+      </nav>
+    </main>
+  </div>
+
+  <div class="modal-backdrop" id="modalBackdrop" hidden>
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-header"><div><p class="eyebrow" id="modalEyebrow">NOVO REGISTRO</p><h2 id="modalTitle"></h2></div><button class="icon-button modal-close" id="modalClose" aria-label="Fechar">×</button></div>
+      <form id="modalForm"><div class="modal-body" id="modalFields"></div><div class="modal-footer"><button type="button" class="button button-ghost" id="modalCancel">Cancelar</button><button type="submit" class="button button-primary" id="modalSave">Salvar registro</button></div></form>
+    </section>
+  </div>
+  <div class="toast-region" id="toastRegion" aria-live="polite"></div>
+</body>
+</html>
