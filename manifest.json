@@ -1,0 +1,19 @@
+{
+  "name": "Meu Pet | Carteira de Saúde",
+  "short_name": "Meu Pet",
+  "description": "Carteira digital de vacinação e prontuário veterinário.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f7f4",
+  "theme_color": "#298b68",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -22,44 +22,152 @@
     records: []
   });
 
-  function readSavedData() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return initialData();
-      const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== "object" || !parsed.pet) throw new Error("Formato de dados inválido.");
-      return {
-        version: 1,
-        pet: { ...blankPet(), ...parsed.pet, gallery: Array.isArray(parsed.pet.gallery) ? parsed.pet.gallery : [] },
-        vaccines: Array.isArray(parsed.vaccines) ? parsed.vaccines : [],
-        medications: Array.isArray(parsed.medications) ? parsed.medications : [],
-        weights: Array.isArray(parsed.weights) ? parsed.weights : [],
-        records: Array.isArray(parsed.records) ? parsed.records : []
-      };
-    } catch (error) {
-      console.error("Não foi possível carregar os dados salvos:", error);
-      setTimeout(() => toast("Não foi possível ler os dados salvos neste navegador.", true), 0);
-      return initialData();
+  const StorageService = {
+    load() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return initialData();
+        if (raw.length > 5 * 1024 * 1024) throw new Error("Os dados locais excedem o limite permitido.");
+        const parsed = JSON.parse(raw);
+        return validateImportedData(parsed);
+      } catch (error) {
+        console.warn("Não foi possível carregar os dados locais:", error.message);
+        setTimeout(() => toast("Os dados locais estavam inválidos e foram restaurados com segurança.", true), 0);
+        try {
+          localStorage.removeItem(STORAGE_KEY);
+        } catch (_) {}
+        return initialData();
+      }
+    },
+    save(nextData) {
+      try {
+        const validated = validateImportedData(nextData);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(validated));
+        return true;
+      } catch (error) {
+        console.warn("Não foi possível salvar os dados:", error.message);
+        toast(error.name === "QuotaExceededError" || /quota|storage/i.test(error.message)
+          ? "Armazenamento cheio. Remova fotos ou exporte um backup."
+          : "Não foi possível salvar os dados neste navegador.", true);
+        return false;
+      }
     }
+  };
+
+  const MAX_TEXT = {
+    name: 80, breed: 80, sex: 20, color: 80, microchip: 80, neutered: 10,
+    allergies: 500, restrictions: 500, vetName: 120, vetPhone: 30,
+    vetAddress: 300, emergencyName: 120, emergencyPhone: 30, emergencyAddress: 300,
+    title: 120, provider: 120, description: 2000, notes: 1000, manufacturer: 120,
+    clinic: 120, dose: 100
+  };
+
+  function cleanString(value, maxLength = 2000) {
+    if (typeof value !== "string") return "";
+    return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").slice(0, maxLength);
+  }
+
+  function isISODate(value) {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const date = parseDate(value);
+    return Boolean(date);
+  }
+
+  function validateImportedData(input) {
+    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Estrutura do backup inválida.");
+    const petInput = input.pet;
+    if (!petInput || typeof petInput !== "object" || Array.isArray(petInput)) throw new Error("Perfil do pet inválido.");
+    const pet = blankPet();
+    for (const key of Object.keys(pet)) {
+      if (key === "gallery") continue;
+      const value = petInput[key];
+      if (value !== undefined && typeof value !== "string") throw new Error(`Campo inválido no perfil: ${key}`);
+      pet[key] = cleanString(value || "", MAX_TEXT[key] || 2000);
+    }
+    if (pet.birthDate && (!isISODate(pet.birthDate) || parseDate(pet.birthDate) > parseDate(todayISO()))) {
+      throw new Error("Data de nascimento inválida.");
+    }
+    if (pet.neutered && !["yes", "no"].includes(pet.neutered)) pet.neutered = "";
+    if (pet.sex && !["Fêmea", "Macho"].includes(pet.sex)) pet.sex = "";
+    if (pet.photo !== "" && !/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=\r\n]+$/.test(pet.photo)) {
+      pet.photo = "";
+    }
+    if (petInput.gallery !== undefined && !Array.isArray(petInput.gallery)) throw new Error("Galeria inválida.");
+    pet.gallery = (petInput.gallery || []).slice(0, 20).filter(photo =>
+      typeof photo === "string" && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=\r\n]+$/.test(photo) && photo.length <= 2 * 1024 * 1024
+    );
+
+    const validateArray = (key, validator, maxItems) => {
+      const list = input[key];
+      if (!Array.isArray(list) || list.length > maxItems) throw new Error(`Lista inválida: ${key}`);
+      return list.map((item, index) => {
+        if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error(`Item inválido em ${key}.`);
+        return validator(item, index);
+      });
+    };
+    const validateIdAndStrings = (item, allowedKeys) => {
+      const output = {};
+      for (const key of allowedKeys) {
+        const value = item[key];
+        if (value !== undefined && typeof value !== "string" && key !== "weight" && key !== "duration") {
+          throw new Error(`Campo inválido: ${key}`);
+        }
+        if (key === "id") {
+          output.id = cleanString(value || "", 80);
+        } else if (typeof value === "string") {
+          output[key] = cleanString(value, MAX_TEXT[key] || 2000);
+        }
+      }
+      if (!output.id) output.id = newId();
+      return output;
+    };
+
+    const vaccines = validateArray("vaccines", item => {
+      const record = validateIdAndStrings(item, ["id", "name", "date", "nextDate", "manufacturer", "clinic", "notes"]);
+      if (typeof record.name !== "string" || !record.name || !isISODate(record.date) || !isISODate(record.nextDate)) throw new Error("Vacina inválida.");
+      if (parseDate(record.nextDate) < parseDate(record.date)) throw new Error("Previsão de vacina inválida.");
+      return record;
+    }, 500);
+    const medications = validateArray("medications", item => {
+      const record = validateIdAndStrings(item, ["id", "name", "dose", "date", "duration", "notes"]);
+      if (typeof record.name !== "string" || !record.name || !isISODate(record.date)) throw new Error("Medicamento inválido.");
+      if (item.duration !== undefined && typeof item.duration !== "string" && typeof item.duration !== "number") throw new Error("Duração inválida.");
+      record.duration = Number(item.duration ?? record.duration);
+      if (![30, 60, 90].includes(record.duration)) throw new Error("Duração inválida.");
+      record.nextDate = addDays(record.date, record.duration);
+      return record;
+    }, 500);
+    const weights = validateArray("weights", item => {
+      const record = validateIdAndStrings(item, ["id", "weight", "date", "notes", "age"]);
+      const weight = typeof item.weight === "number" ? item.weight : Number(String(item.weight || "").replace(",", "."));
+      if (!Number.isFinite(weight) || weight <= 0 || weight > 500 || !isISODate(record.date)) throw new Error("Pesagem inválida.");
+      record.weight = weight;
+      record.age = cleanString(item.age || "", 30);
+      return record;
+    }, 1000);
+    const records = validateArray("records", item => {
+      const record = validateIdAndStrings(item, ["id", "type", "date", "title", "provider", "description"]);
+      if (!["consultation", "exam", "note"].includes(record.type) || !isISODate(record.date) || !record.title) throw new Error("Registro do prontuário inválido.");
+      return record;
+    }, 1000);
+    return { version: 1, pet, vaccines, medications, weights, records };
+  }
+
+  function readSavedData() {
+    return StorageService.load();
   }
 
   let data = readSavedData();
   let modalKind = "";
   let editingId = null;
+  let modalTrigger = null;
   const tabNames = {
     overview: "Visão geral", profile: "Perfil do pet", vaccines: "Vacinas",
     medications: "Remédios", weight: "Peso", records: "Prontuário"
   };
 
   function saveData() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-      return true;
-    } catch (error) {
-      console.error("Não foi possível salvar os dados:", error);
-      toast("Não foi possível salvar. O armazenamento pode estar cheio; tente remover fotos.", true);
-      return false;
-    }
+    return StorageService.save(data);
   }
 
   function escapeHtml(value) {
@@ -116,6 +224,21 @@
 
   function newId() {
     return globalThis.crypto?.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+  }
+
+  function normalizePhone(value) {
+    return String(value || "").replace(/[^\d()+\-.\s]/g, "").slice(0, 30);
+  }
+
+  function isValidPhone(value) {
+    if (!value) return true;
+    const digits = value.replace(/\D/g, "");
+    return digits.length >= 8 && digits.length <= 15;
+  }
+
+  function phoneHref(value) {
+    const digits = String(value || "").replace(/\D/g, "");
+    return digits ? `tel:+${digits}` : "";
   }
 
   function toast(message, isError = false) {
@@ -205,11 +328,13 @@
 
   function renderEmergency() {
     const pet = data.pet;
+    const vetPhone = normalizePhone(pet.vetPhone);
+    const emergencyPhone = normalizePhone(pet.emergencyPhone);
     const contact = pet.vetName || pet.vetPhone || pet.vetAddress
-      ? `<div class="emergency-line"><strong>${escapeHtml(pet.vetName || "Veterinário de confiança")}</strong>${pet.vetPhone ? ` · ${escapeHtml(pet.vetPhone)}` : ""}${pet.vetAddress ? `<br>${escapeHtml(pet.vetAddress)}` : ""}</div>`
+      ? `<div class="emergency-line"><strong>${escapeHtml(pet.vetName || "Veterinário de confiança")}</strong>${vetPhone ? ` · ${phoneHref(vetPhone) ? `<a href="${phoneHref(vetPhone)}">${escapeHtml(vetPhone)}</a>` : escapeHtml(vetPhone)}` : ""}${pet.vetAddress ? `<br>${escapeHtml(pet.vetAddress)}` : ""}</div>`
       : `<div class="emergency-line">Adicione o contato do veterinário de confiança no perfil.</div>`;
     const emergency = pet.emergencyName || pet.emergencyPhone || pet.emergencyAddress
-      ? `<div class="emergency-line"><strong>${escapeHtml(pet.emergencyName || "Clínica 24h")}</strong>${pet.emergencyPhone ? ` · ${escapeHtml(pet.emergencyPhone)}` : ""}${pet.emergencyAddress ? `<br>${escapeHtml(pet.emergencyAddress)}` : ""}</div>`
+      ? `<div class="emergency-line"><strong>${escapeHtml(pet.emergencyName || "Clínica 24h")}</strong>${emergencyPhone ? ` · ${phoneHref(emergencyPhone) ? `<a href="${phoneHref(emergencyPhone)}">${escapeHtml(emergencyPhone)}</a>` : escapeHtml(emergencyPhone)}` : ""}${pet.emergencyAddress ? `<br>${escapeHtml(pet.emergencyAddress)}` : ""}</div>`
       : "";
     $("#emergencySummary").innerHTML = contact + emergency;
   }
@@ -358,18 +483,19 @@
   }
 
   function field(name, label, options = {}) {
-    const { type = "text", value = "", required = false, hint = "", choices = [], placeholder = "", min = "", max = "", step = "" } = options;
+    const { type = "text", value = "", required = false, hint = "", choices = [], placeholder = "", min = "", max = "", step = "", maxlength = "" } = options;
     const full = options.full ? " full" : "";
     const escaped = escapeHtml(value);
+    const effectiveMaxlength = maxlength || MAX_TEXT[name] || "";
     let control;
     if (type === "textarea") {
-      control = `<textarea id="field-${name}" name="${name}" ${required ? "required" : ""} placeholder="${escapeHtml(placeholder)}">${escaped}</textarea>`;
+      control = `<textarea id="field-${name}" name="${name}" ${required ? "required" : ""} ${effectiveMaxlength ? `maxlength="${effectiveMaxlength}"` : ""} placeholder="${escapeHtml(placeholder)}">${escaped}</textarea>`;
     } else if (type === "select") {
       control = `<select id="field-${name}" name="${name}" ${required ? "required" : ""}><option value="">Selecione</option>${choices.map(choice => `<option value="${escapeHtml(choice.value)}" ${value === choice.value ? "selected" : ""}>${escapeHtml(choice.label)}</option>`).join("")}</select>`;
     } else if (type === "file") {
-      control = `<input id="field-${name}" name="${name}" type="file" accept="image/*" ${options.multiple ? "multiple" : ""}>`;
+      control = `<input id="field-${name}" name="${name}" type="file" accept="image/jpeg,image/png,image/webp" ${options.multiple ? "multiple" : ""}>`;
     } else {
-      control = `<input id="field-${name}" name="${name}" type="${type}" value="${escaped}" ${required ? "required" : ""} ${placeholder ? `placeholder="${escapeHtml(placeholder)}"` : ""} ${min ? `min="${min}"` : ""} ${max ? `max="${max}"` : ""} ${step ? `step="${step}"` : ""}>`;
+      control = `<input id="field-${name}" name="${name}" type="${type}" value="${escaped}" ${required ? "required" : ""} ${effectiveMaxlength ? `maxlength="${effectiveMaxlength}"` : ""} ${placeholder ? `placeholder="${escapeHtml(placeholder)}"` : ""} ${min ? `min="${min}"` : ""} ${max ? `max="${max}"` : ""} ${step ? `step="${step}"` : ""}>`;
     }
     return `<div class="field${full ? " full" : ""}"><label for="field-${name}">${label}${required ? " *" : ""}</label>${control}${hint ? `<span class="field-hint">${hint}</span>` : ""}</div>`;
   }
@@ -379,6 +505,7 @@
   }
 
   function showModal(kind, id = null) {
+    if ($("#modalBackdrop").hidden) modalTrigger = document.activeElement;
     modalKind = kind;
     editingId = id;
     const isEdit = Boolean(id);
@@ -406,8 +533,8 @@
         field("neutered", "Castração", { type: "select", value: item.neutered, choices: [{ value: "yes", label: "Castrado(a)" }, { value: "no", label: "Não castrado(a)" }] }),
         field("allergies", "Alergias", { type: "textarea", value: item.allergies, full: true, placeholder: "Ex.: reação a determinado medicamento" }),
         field("restrictions", "Restrições alimentares / medicamentosas", { type: "textarea", value: item.restrictions, full: true }),
-        `<div class="field full"><label for="field-photo">Foto de perfil</label><input id="field-photo" name="photo" type="file" accept="image/*"><span class="field-hint">A imagem será redimensionada para economizar espaço.</span></div>`,
-        `<div class="field full"><label for="field-gallery">Adicionar fotos à galeria</label><input id="field-gallery" name="gallery" type="file" accept="image/*" multiple><span class="field-hint">Você pode selecionar mais de uma foto.</span></div>`,
+        `<div class="field full"><label for="field-photo">Foto de perfil</label><input id="field-photo" name="photo" type="file" accept="image/jpeg,image/png,image/webp"><span class="field-hint">JPEG, PNG ou WebP. Máximo de 15 MB; a imagem será redimensionada.</span></div>`,
+        `<div class="field full"><label for="field-gallery">Adicionar fotos à galeria</label><input id="field-gallery" name="gallery" type="file" accept="image/jpeg,image/png,image/webp" multiple><span class="field-hint">JPEG, PNG ou WebP. Máximo de 15 MB por foto.</span></div>`,
         `<div class="field full"><p class="eyebrow">CONTATOS DE CUIDADO</p></div>`,
         field("vetName", "Veterinário de confiança", { value: item.vetName }),
         field("vetPhone", "Telefone do veterinário", { type: "tel", value: item.vetPhone }),
@@ -462,6 +589,8 @@
     $("#modalForm").reset();
     modalKind = "";
     editingId = null;
+    if (modalTrigger instanceof HTMLElement) modalTrigger.focus();
+    modalTrigger = null;
   }
 
   function getFormValues(form) {
@@ -469,13 +598,26 @@
   }
 
   function readImageFile(file, maxDimension = 1000, quality = 0.8) {
-    return new Promise((resolve, reject) => {
-      if (!file || !file.type.startsWith("image/")) {
-        reject(new Error("Selecione um arquivo de imagem válido."));
+    return new Promise(async (resolve, reject) => {
+      if (!file || !["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+        reject(new Error("Selecione uma imagem JPEG, PNG ou WebP."));
         return;
       }
       if (file.size > 15 * 1024 * 1024) {
         reject(new Error("A imagem excede o limite de 15 MB."));
+        return;
+      }
+      try {
+        const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+        const jpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+        const png = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+        const webp = bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50;
+        const matches = (file.type === "image/jpeg" && jpeg) ||
+          (file.type === "image/png" && png) ||
+          (file.type === "image/webp" && webp);
+        if (!matches) throw new Error("O conteúdo não corresponde ao tipo de imagem informado.");
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error("Não foi possível validar o arquivo de imagem."));
         return;
       }
       const reader = new FileReader();
@@ -521,6 +663,12 @@
         return;
       }
       const { photo: _photo, gallery: _gallery, ...petFields } = values;
+      petFields.vetPhone = normalizePhone(petFields.vetPhone);
+      petFields.emergencyPhone = normalizePhone(petFields.emergencyPhone);
+      if (!isValidPhone(petFields.vetPhone) || !isValidPhone(petFields.emergencyPhone)) {
+        toast("Informe um telefone válido com 8 a 15 dígitos.", true);
+        return;
+      }
       data.pet = { ...data.pet, ...petFields, photo, gallery };
       if (!saveData()) return;
       closeModal();
@@ -531,6 +679,10 @@
     if (modalKind === "vaccine") {
       collection = data.vaccines;
       record = { ...values, id: editingId || newId() };
+      if (!record.name || !isISODate(record.date) || !isISODate(record.nextDate) || parseDate(record.date) > parseDate(todayISO())) {
+        toast("Informe datas válidas para a vacina.", true);
+        return;
+      }
       if (parseDate(record.nextDate) < parseDate(record.date)) {
         toast("A próxima dose não pode ser anterior à aplicação.", true);
         return;
@@ -538,18 +690,26 @@
     } else if (modalKind === "medication") {
       collection = data.medications;
       record = { ...values, duration: Number(values.duration), id: editingId || newId() };
+      if (!record.name || !isISODate(record.date) || parseDate(record.date) > parseDate(todayISO()) || ![30,60,90].includes(record.duration)) {
+        toast("Informe uma data e duração válidas.", true);
+        return;
+      }
       record.nextDate = addDays(record.date, record.duration);
     } else if (modalKind === "weight") {
       collection = data.weights;
       const weightValue = Number(String(values.weight).replace(",", "."));
-      if (!Number.isFinite(weightValue) || weightValue <= 0) {
-        toast("Informe um peso válido maior que zero.", true);
+      if (!Number.isFinite(weightValue) || weightValue <= 0 || weightValue > 500 || !isISODate(values.date) || parseDate(values.date) > parseDate(todayISO())) {
+        toast("Informe um peso entre 0,01 kg e 500 kg e uma data válida.", true);
         return;
       }
       record = { ...values, weight: weightValue, id: editingId || newId(), age: calculateAge(data.pet.birthDate, values.date) || "" };
     } else if (modalKind === "record") {
       collection = data.records;
       record = { ...values, id: editingId || newId() };
+      if (!record.title || !isISODate(record.date) || parseDate(record.date) > parseDate(todayISO())) {
+        toast("Informe um título e uma data válida.", true);
+        return;
+      }
     } else {
       toast("Não foi possível identificar o tipo de registro.", true);
       return;
@@ -593,22 +753,15 @@
   async function importBackup(file) {
     if (!file) return;
     try {
-      const parsed = JSON.parse(await file.text());
-      const arrays = ["vaccines", "medications", "weights", "records"];
-      if (!parsed || typeof parsed !== "object" || !parsed.pet || typeof parsed.pet !== "object" ||
-          arrays.some(key => !Array.isArray(parsed[key])) ||
-          (parsed.pet.gallery !== undefined && !Array.isArray(parsed.pet.gallery))) {
-        throw new Error("O arquivo não possui o formato de backup Petcare esperado.");
-      }
+      if (file.size > 5 * 1024 * 1024) throw new Error("O backup excede o limite de 5 MB.");
+      if (!file.name.toLocaleLowerCase("pt-BR").endsWith(".json")) throw new Error("Selecione um arquivo com extensão .json.");
+      if (file.type && file.type !== "application/json" && file.type !== "text/json") throw new Error("Tipo de arquivo inválido.");
+      const text = await file.text();
+      if (text.length > 5 * 1024 * 1024) throw new Error("O backup excede o limite permitido.");
+      const parsed = JSON.parse(text);
+      const sanitized = validateImportedData(parsed);
       if (!window.confirm("Importar este backup substituirá os dados atuais. Deseja continuar?")) return;
-      data = {
-        version: 1,
-        pet: { ...blankPet(), ...parsed.pet, gallery: parsed.pet.gallery || [] },
-        vaccines: parsed.vaccines,
-        medications: parsed.medications,
-        weights: parsed.weights,
-        records: parsed.records
-      };
+      data = sanitized;
       if (saveData()) {
         renderAll();
         toast("Backup importado com sucesso.");
@@ -681,7 +834,24 @@
     if (event.target === $("#modalBackdrop")) closeModal();
   });
   document.addEventListener("keydown", event => {
-    if (event.key === "Escape" && !$("#modalBackdrop").hidden) closeModal();
+    if (event.key === "Escape" && !$("#modalBackdrop").hidden) {
+      closeModal();
+      return;
+    }
+    if (event.key === "Tab" && !$("#modalBackdrop").hidden) {
+      const focusable = $$("#modalBackdrop button:not([disabled]), #modalBackdrop input:not([disabled]), #modalBackdrop select:not([disabled]), #modalBackdrop textarea:not([disabled])")
+        .filter(element => element.offsetParent !== null);
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
   });
   document.addEventListener("input", event => {
     if (event.target.matches("[data-search]")) {
