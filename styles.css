@@ -49,7 +49,16 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .auth-card form { display: grid; gap: 15px; }
 .auth-card .field label { font-size: 11px; }
 .auth-card .field input { min-height: 44px; font-size: 14px; }
+.password-input-wrap { position: relative; }
+.password-input-wrap input { padding-right: 52px; }
+.password-toggle { position: absolute; top: 50%; right: 5px; width: 36px; height: 36px; padding: 0; transform: translateY(-50%); display: grid; place-items: center; border: 0; border-radius: 9px; background: transparent; color: #78857e; }
+.password-toggle:hover { background: #f3f7f3; color: var(--green-dark); }
+.password-toggle svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.password-toggle svg[hidden] { display: none; }
+.auth-password-hint { font-size: 10px; }
 .auth-submit { width: 100%; margin-top: 3px; }
+.auth-submit[aria-busy="true"] { cursor: wait; opacity: .9; }
+.auth-submit[aria-busy="true"]::before { content: ""; width: 13px; height: 13px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }
 .auth-switch { margin: 19px 0 0; text-align: center; color: var(--muted); font-size: 11px; }
 .auth-status { margin: 0 0 16px; padding: 11px 12px; border-radius: 10px; background: var(--green-soft); color: var(--green-dark); font-size: 12px; line-height: 1.5; }
 .auth-status.error { background: var(--red-soft); color: #a94340; }

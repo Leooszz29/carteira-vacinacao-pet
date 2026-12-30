@@ -943,13 +943,25 @@
     status.className = `auth-status${kind ? ` ${kind}` : ""}`;
   }
 
+  function setPasswordVisibility(visible) {
+    const password = $("#authPassword");
+    const toggle = $("#passwordToggle");
+    password.type = visible ? "text" : "password";
+    toggle.setAttribute("aria-pressed", String(visible));
+    toggle.setAttribute("aria-label", visible ? "Ocultar senha" : "Mostrar senha");
+    $("#passwordEyeOpen").hidden = visible;
+    $("#passwordEyeClosed").hidden = !visible;
+  }
+
   function setAuthMode(isSignup) {
     creatingAccount = isSignup;
+    setPasswordVisibility(false);
     $("#authTitle").textContent = isSignup ? "Crie sua conta." : "Seu pet, sempre por perto.";
     $("#authSwitchText").textContent = isSignup ? "Já tem uma conta?" : "Ainda não tem uma conta?";
     $("#authModeToggle").textContent = isSignup ? "Entrar" : "Criar conta";
     $("#authSubmit").textContent = isSignup ? "Criar conta" : "Entrar";
     $("#authPassword").autocomplete = isSignup ? "new-password" : "current-password";
+    $("#authPasswordHint").hidden = !isSignup;
     setAuthStatus("");
   }
 
@@ -991,14 +1003,20 @@
 
   async function handleAuthSubmit(event) {
     event.preventDefault();
+    setPasswordVisibility(false);
     if (!supabaseClient) {
       setAuthStatus("A conexão com o Supabase ainda não está configurada.", "error");
       return;
     }
     const submit = $("#authSubmit");
+    const passwordToggle = $("#passwordToggle");
+    const modeToggle = $("#authModeToggle");
     const email = $("#authEmail").value.trim();
     const password = $("#authPassword").value;
     submit.disabled = true;
+    passwordToggle.disabled = true;
+    modeToggle.disabled = true;
+    submit.setAttribute("aria-busy", "true");
     submit.textContent = creatingAccount ? "Criando conta…" : "Entrando…";
     setAuthStatus(creatingAccount ? "Criando sua conta…" : "Autenticando…", "loading");
     try {
@@ -1015,7 +1033,11 @@
     } catch (error) {
       setAuthStatus(authErrorMessage(creatingAccount), "error");
     } finally {
+      setPasswordVisibility(false);
       submit.disabled = false;
+      passwordToggle.disabled = false;
+      modeToggle.disabled = false;
+      submit.setAttribute("aria-busy", "false");
       submit.textContent = creatingAccount ? "Criar conta" : "Entrar";
     }
   }
@@ -1077,6 +1099,10 @@
   }
 
   $("#authForm").addEventListener("submit", handleAuthSubmit);
+  $("#authForm").addEventListener("reset", () => setPasswordVisibility(false));
+  $("#passwordToggle").addEventListener("click", () => {
+    setPasswordVisibility($("#authPassword").type === "password");
+  });
   $("#authModeToggle").addEventListener("click", () => setAuthMode(!creatingAccount));
   initializeAuthentication();
 
