@@ -23,6 +23,7 @@ Aplicação web responsiva (*Mobile-First*) desenvolvida para centralizar e acom
 - **CSS3** — Estilização responsiva (*Mobile-First*) e regras de impressão (`@media print`)
 - **JavaScript (ES6+)** — Lógica de alertas, cálculos de datas/idade, gráficos em SVG e integração com Supabase
 - **Supabase** — Autenticação, PostgreSQL com RLS e bucket privado para fotos
+- **PWA** — Manifest, ícones instaláveis e Service Worker com cache restrito aos ativos locais
 
 ---
 
@@ -33,6 +34,12 @@ carteira-vacinacao-pet/
 ├── index.html      # Estrutura principal e navegação por abas
 ├── styles.css      # Estilos responsivos e folha de impressão
 ├── app.js          # Regras de negócio, formulários e StorageService
+├── sw.js           # Cache dos ativos locais e atualização controlada do PWA
+├── manifest.json   # Escopo, instalação e ícones do PWA
+├── icon-180.png    # Ícone de toque para iOS
+├── icon-192.png    # Ícone Android
+├── icon-512.png    # Ícone Android e maskable
+├── icon.svg        # Favicon e ícone vetorial
 ├── supabase-config.js # URL do projeto e chave anon pública
 ├── schema.sql      # Tabelas, políticas RLS e bucket de fotos
 └── README.md       # Documentação do projeto
@@ -56,6 +63,7 @@ carteira-vacinacao-pet/
    cd carteira-vacinacao-pet
    ```
 2. Sirva os arquivos por HTTP(S) (por exemplo, com a extensão **Live Server** no VS Code) e abra a URL local no navegador. Evite abrir `index.html` como `file://`, pois a autenticação e as chamadas ao Supabase precisam de uma origem servida.
+3. O Service Worker funciona em HTTPS ou `localhost`. No GitHub Pages, mantenha `sw.js` e os ativos na raiz do mesmo subcaminho da aplicação. Ao publicar uma nova versão dos ativos, incremente `CACHE_NAME` em `sw.js`; a aplicação oferecerá a atualização sem recarregar até a pessoa escolher **Recarregar**.
 
 ---
 

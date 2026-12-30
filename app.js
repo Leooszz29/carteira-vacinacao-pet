@@ -1106,9 +1106,83 @@
   $("#authModeToggle").addEventListener("click", () => setAuthMode(!creatingAccount));
   initializeAuthentication();
 
+  let appServiceWorkerRegistration = null;
+  let updateNoticeDismissed = false;
+  let reloadAfterServiceWorkerChange = false;
+  let serviceWorkerReloadStarted = false;
+
+  function showUpdateNotice() {
+    if (!updateNoticeDismissed) $("#updateNotice").hidden = false;
+  }
+
+  function registerAppServiceWorker() {
+    if (!("serviceWorker" in navigator)) return;
+    const localHost = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+    if (location.protocol !== "https:" && !localHost) return;
+
+    const controlledBeforeRegistration = Boolean(navigator.serviceWorker.controller);
+    let hasController = controlledBeforeRegistration;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (!hasController) {
+        hasController = true;
+        return;
+      }
+      if (reloadAfterServiceWorkerChange && !serviceWorkerReloadStarted) {
+        serviceWorkerReloadStarted = true;
+        window.location.reload();
+        return;
+      }
+      showUpdateNotice();
+    });
+
+    navigator.serviceWorker.register("./sw.js", { scope: "./" })
+      .then(registration => {
+        appServiceWorkerRegistration = registration;
+        if (controlledBeforeRegistration && registration.waiting) showUpdateNotice();
+        let observedInstallingWorker = null;
+        const watchInstallingWorker = worker => {
+          if (!worker || worker === observedInstallingWorker) return;
+          observedInstallingWorker = worker;
+          worker.addEventListener("statechange", () => {
+            if (controlledBeforeRegistration && worker.state === "installed") showUpdateNotice();
+          });
+        };
+        registration.addEventListener("updatefound", () => {
+          watchInstallingWorker(registration.installing);
+        });
+        watchInstallingWorker(registration.installing);
+      })
+      .catch(error => console.warn("Não foi possível registrar o Service Worker.", error));
+  }
+
+  if (document.readyState === "complete") {
+    registerAppServiceWorker();
+  } else {
+    window.addEventListener("load", registerAppServiceWorker, { once: true });
+  }
+
   document.addEventListener("click", event => {
     const target = event.target.closest("button");
     if (!target) return;
+    if (target.id === "reloadAppButton") {
+      updateNoticeDismissed = true;
+      const waitingWorker = appServiceWorkerRegistration?.waiting;
+      if (!waitingWorker) {
+        serviceWorkerReloadStarted = true;
+        window.location.reload();
+        return;
+      }
+      reloadAfterServiceWorkerChange = true;
+      target.disabled = true;
+      target.textContent = "Atualizando…";
+      waitingWorker.postMessage({ type: "SKIP_WAITING" });
+      return;
+    }
+    if (target.id === "dismissUpdateNotice") {
+      updateNoticeDismissed = true;
+      $("#updateNotice").hidden = true;
+      return;
+    }
     if (target.dataset.tab) {
       changeTab(target.dataset.tab);
       return;
