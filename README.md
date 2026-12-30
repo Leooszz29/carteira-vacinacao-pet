@@ -12,7 +12,8 @@ Aplicação web responsiva (*Mobile-First*) desenvolvida para centralizar e acom
 - **Controle de Antipulgas, Carrapatos e Vermífugos:** Registro de medicamentos com cálculo automático da data de reaplicação conforme o ciclo (30, 60 ou 90 dias).
 - **Histórico e Gráfico de Peso:** Acompanhamento da evolução do peso ao longo do tempo com gráfico integrado para auxiliar no cálculo correto de dosagens.
 - **Prontuário, Alergias e Emergência:** Área de destaque para restrições alimentares/medicamentosas, histórico de consultas e contatos rápidos de emergência.
-- **Backup e Impressão:** Exportação e importação dos dados em formato `.json` (armazenados localmente via `localStorage`) e layout otimizado para impressão ou geração de PDF.
+- **Sincronização segura:** Login por e-mail, dados persistidos no Supabase com Row Level Security e fotos privadas no Storage, sincronizados entre dispositivos.
+- **Backup e Impressão:** Exportação e importação validada de dados em formato `.json` e layout otimizado para impressão ou geração de PDF.
 
 ---
 
@@ -20,7 +21,8 @@ Aplicação web responsiva (*Mobile-First*) desenvolvida para centralizar e acom
 
 - **HTML5** — Estrutura semântica da aplicação
 - **CSS3** — Estilização responsiva (*Mobile-First*) e regras de impressão (`@media print`)
-- **JavaScript (ES6+)** — Lógica de alertas, cálculos de datas/idade, gráficos em SVG e persistência no `localStorage`
+- **JavaScript (ES6+)** — Lógica de alertas, cálculos de datas/idade, gráficos em SVG e integração com Supabase
+- **Supabase** — Autenticação, PostgreSQL com RLS e bucket privado para fotos
 
 ---
 
@@ -30,23 +32,30 @@ Aplicação web responsiva (*Mobile-First*) desenvolvida para centralizar e acom
 carteira-vacinacao-pet/
 ├── index.html      # Estrutura principal e navegação por abas
 ├── styles.css      # Estilos responsivos e folha de impressão
-├── app.js          # Regras de negócio, formulários e localStorage
+├── app.js          # Regras de negócio, formulários e StorageService
+├── supabase-config.js # URL do projeto e chave anon pública
+├── schema.sql      # Tabelas, políticas RLS e bucket de fotos
 └── README.md       # Documentação do projeto
 ```
 
 ---
 
+## ☁️ Configuração do Supabase
+
+1. Crie um projeto no [Supabase](https://supabase.com/).
+2. No painel, abra **Project Settings → API** e copie a **Project URL** e a chave **anon/public**.
+3. Preencha `SUPABASE_URL` e `SUPABASE_ANON_KEY` em `supabase-config.js`. Use somente a chave pública anon; nunca coloque uma `service_role` no navegador.
+4. No painel, abra **SQL Editor → New query**, cole todo o conteúdo de `schema.sql` e clique em **Run**.
+5. Em **Authentication → Providers → Email**, habilite e configure a confirmação de e-mail conforme desejar.
+
 ## 🚀 Como Executar Localmente
 
-1. Clone este repositório:
+1. Clone este repositório e acesse a pasta:
    ```bash
    git clone [https://github.com/Leooszz29/carteira-vacinacao-pet.git](https://github.com/Leooszz29/carteira-vacinacao-pet.git)
-   ```
-2. Acesse a pasta do projeto:
-   ```bash
    cd carteira-vacinacao-pet
    ```
-3. Abra o arquivo `index.html` diretamente no navegador (ou utilize a extensão **Live Server** no VS Code).
+2. Sirva os arquivos por HTTP(S) (por exemplo, com a extensão **Live Server** no VS Code) e abra a URL local no navegador. Evite abrir `index.html` como `file://`, pois a autenticação e as chamadas ao Supabase precisam de uma origem servida.
 
 ---
 

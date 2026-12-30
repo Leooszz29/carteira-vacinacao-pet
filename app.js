@@ -1,9 +1,11 @@
 (() => {
   "use strict";
 
-  const STORAGE_KEY = "petcare-records-v1";
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+  let supabaseClient = null;
+  let currentUser = null;
+  const photoUrls = new Map();
   const todayISO = () => {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
@@ -23,36 +25,159 @@
   });
 
   const StorageService = {
-    load() {
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return initialData();
-        if (raw.length > 5 * 1024 * 1024) throw new Error("Os dados locais excedem o limite permitido.");
-        const parsed = JSON.parse(raw);
-        return validateImportedData(parsed);
-      } catch (error) {
-        console.warn("Não foi possível carregar os dados locais:", error.message);
-        setTimeout(() => toast("Os dados locais estavam inválidos e foram restaurados com segurança.", true), 0);
-        try {
-          localStorage.removeItem(STORAGE_KEY);
-        } catch (_) {}
-        return initialData();
+    async load() {
+      const { data: profile, error: profileError } = await supabaseClient
+        .from("pet_profiles").select("*").maybeSingle();
+      if (profileError) throw profileError;
+
+      let savedProfile = profile;
+      if (!savedProfile) {
+        const { data: createdProfile, error } = await supabaseClient
+          .from("pet_profiles").upsert(profileToRow(blankPet()), { onConflict: "user_id" })
+          .select("*").single();
+        if (error) throw error;
+        savedProfile = createdProfile;
       }
+
+      const tables = ["vaccines", "medications", "weight_history", "medical_records"];
+      const results = await Promise.all(tables.map(table =>
+        supabaseClient.from(table).select("*").eq("pet_profile_id", savedProfile.id)
+      ));
+      for (const result of results) {
+        if (result.error) throw result.error;
+      }
+      const [vaccines, medications, weights, records] = results.map(result => result.data || []);
+      const loaded = validateImportedData({
+        version: 1,
+        pet: profileFromRow(savedProfile),
+        vaccines: vaccines.map(row => ({
+          id: row.id, name: row.name, date: row.date, nextDate: row.next_date,
+          manufacturer: row.manufacturer, clinic: row.clinic, notes: row.notes
+        })),
+        medications: medications.map(row => ({
+          id: row.id, name: row.name, dose: row.dose, date: row.date,
+          duration: String(row.duration), notes: row.notes
+        })),
+        weights: weights.map(row => ({
+          id: row.id, weight: row.weight, date: row.date, notes: row.notes, age: row.age
+        })),
+        records: records.map(row => ({
+          id: row.id, type: row.type, date: row.date, title: row.title,
+          provider: row.provider, description: row.description
+        }))
+      });
+      await resolvePhotoUrls(loaded.pet);
+      return loaded;
     },
-    save(nextData) {
-      try {
-        const validated = validateImportedData(nextData);
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(validated));
-        return true;
-      } catch (error) {
-        console.warn("Não foi possível salvar os dados:", error.message);
-        toast(error.name === "QuotaExceededError" || /quota|storage/i.test(error.message)
-          ? "Armazenamento cheio. Remova fotos ou exporte um backup."
-          : "Não foi possível salvar os dados neste navegador.", true);
-        return false;
-      }
+    async save(nextData) {
+      const validated = validateImportedData(nextData);
+      validated.pet.photo = await storePhoto(validated.pet.photo) || "";
+      const savedGallery = [];
+      for (const photo of validated.pet.gallery) savedGallery.push(await storePhoto(photo, 700, 0.72));
+      validated.pet.gallery = savedGallery;
+      await resolvePhotoUrls(validated.pet);
+
+      const { data: profile, error: profileError } = await supabaseClient
+        .from("pet_profiles").upsert(profileToRow(validated.pet), { onConflict: "user_id" })
+        .select("id").single();
+      if (profileError) throw profileError;
+      const userId = currentUser.id;
+      const petProfileId = profile.id;
+
+      await syncCollection("vaccines", validated.vaccines.map(item => ({
+        id: item.id, user_id: userId, pet_profile_id: petProfileId, name: item.name,
+        date: item.date, next_date: item.nextDate, manufacturer: item.manufacturer,
+        clinic: item.clinic, notes: item.notes
+      })), petProfileId);
+      await syncCollection("medications", validated.medications.map(item => ({
+        id: item.id, user_id: userId, pet_profile_id: petProfileId, name: item.name,
+        dose: item.dose, date: item.date, duration: item.duration, notes: item.notes
+      })), petProfileId);
+      await syncCollection("weight_history", validated.weights.map(item => ({
+        id: item.id, user_id: userId, pet_profile_id: petProfileId, weight: item.weight,
+        date: item.date, notes: item.notes, age: item.age
+      })), petProfileId);
+      await syncCollection("medical_records", validated.records.map(item => ({
+        id: item.id, user_id: userId, pet_profile_id: petProfileId, type: item.type,
+        date: item.date, title: item.title, provider: item.provider, description: item.description
+      })), petProfileId);
+
+      nextData.pet = validated.pet;
+      return true;
     }
   };
+
+  function profileToRow(pet) {
+    return {
+      user_id: currentUser.id,
+      name: pet.name, breed: pet.breed, sex: pet.sex, color: pet.color,
+      birth_date: pet.birthDate || null, microchip: pet.microchip, neutered: pet.neutered,
+      allergies: pet.allergies, restrictions: pet.restrictions,
+      photo_path: pet.photo || null, gallery_paths: pet.gallery,
+      vet_name: pet.vetName, vet_phone: pet.vetPhone, vet_address: pet.vetAddress,
+      emergency_name: pet.emergencyName, emergency_phone: pet.emergencyPhone,
+      emergency_address: pet.emergencyAddress, updated_at: new Date().toISOString()
+    };
+  }
+
+  function profileFromRow(row) {
+    return {
+      name: row.name, breed: row.breed, sex: row.sex, color: row.color,
+      birthDate: row.birth_date || "", microchip: row.microchip, neutered: row.neutered,
+      allergies: row.allergies, restrictions: row.restrictions,
+      photo: row.photo_path || "", gallery: row.gallery_paths || [],
+      vetName: row.vet_name, vetPhone: row.vet_phone, vetAddress: row.vet_address,
+      emergencyName: row.emergency_name, emergencyPhone: row.emergency_phone,
+      emergencyAddress: row.emergency_address
+    };
+  }
+
+  async function syncCollection(table, rows, petProfileId) {
+    if (rows.length) {
+      const { error } = await supabaseClient.from(table).upsert(rows, { onConflict: "id" });
+      if (error) throw error;
+    }
+    let query = supabaseClient.from(table).delete()
+      .eq("user_id", currentUser.id)
+      .eq("pet_profile_id", petProfileId);
+    if (rows.length) query = query.not("id", "in", `(${rows.map(row => row.id).join(",")})`);
+    const { error } = await query;
+    if (error) throw error;
+  }
+
+  async function storePhoto(photo, maxDimension = 1000, quality = 0.78) {
+    if (!photo) return "";
+    if (!photo.startsWith("data:")) {
+      if (!photo.startsWith(`${currentUser.id}/`)) throw new Error("O backup contém uma foto que não pertence a esta conta.");
+      return photo;
+    }
+    const match = photo.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\r\n]+)$/);
+    if (!match) throw new Error("Uma foto do backup está inválida.");
+    const binary = atob(match[2].replace(/\s/g, ""));
+    const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+    const imageFile = new File([new Blob([bytes], { type: match[1] })], "backup-photo", { type: match[1] });
+    const resized = await readImageFile(imageFile, maxDimension, quality);
+    const resizedBytes = Uint8Array.from(atob(resized.slice(resized.indexOf(",") + 1)), character => character.charCodeAt(0));
+    const blob = new Blob([resizedBytes], { type: "image/jpeg" });
+    const path = `${currentUser.id}/${newId()}.jpg`;
+    const { error } = await supabaseClient.storage.from("pet-photos")
+      .upload(path, blob, { contentType: "image/jpeg", upsert: false });
+    if (error) throw error;
+    return path;
+  }
+
+  async function resolvePhotoUrls(pet) {
+    photoUrls.clear();
+    const paths = [pet.photo, ...pet.gallery].filter(path => path && !path.startsWith("data:"));
+    for (const path of paths) {
+      if (!path.startsWith(`${currentUser.id}/`)) throw new Error("Uma foto salva não pertence a esta conta.");
+      if (photoUrls.has(path)) continue;
+      const { data: signedImage, error } = await supabaseClient.storage.from("pet-photos")
+        .createSignedUrl(path, 86400);
+      if (error) throw error;
+      photoUrls.set(path, signedImage.signedUrl);
+    }
+  }
 
   const MAX_TEXT = {
     name: 80, breed: 80, sex: 20, color: 80, microchip: 80, neutered: 10,
@@ -82,6 +207,10 @@
       if (key === "gallery") continue;
       const value = petInput[key];
       if (value !== undefined && typeof value !== "string") throw new Error(`Campo inválido no perfil: ${key}`);
+      if (key === "photo") {
+        pet.photo = value || "";
+        continue;
+      }
       pet[key] = cleanString(value || "", MAX_TEXT[key] || 2000);
     }
     if (pet.birthDate && (!isISODate(pet.birthDate) || parseDate(pet.birthDate) > parseDate(todayISO()))) {
@@ -89,12 +218,12 @@
     }
     if (pet.neutered && !["yes", "no"].includes(pet.neutered)) pet.neutered = "";
     if (pet.sex && !["Fêmea", "Macho"].includes(pet.sex)) pet.sex = "";
-    if (pet.photo !== "" && !/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=\r\n]+$/.test(pet.photo)) {
+    if (pet.photo !== "" && !isValidPhotoValue(pet.photo)) {
       pet.photo = "";
     }
     if (petInput.gallery !== undefined && !Array.isArray(petInput.gallery)) throw new Error("Galeria inválida.");
     pet.gallery = (petInput.gallery || []).slice(0, 20).filter(photo =>
-      typeof photo === "string" && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=\r\n]+$/.test(photo) && photo.length <= 2 * 1024 * 1024
+      typeof photo === "string" && isValidPhotoValue(photo) && photo.length <= 2 * 1024 * 1024
     );
 
     const validateArray = (key, validator, maxItems) => {
@@ -114,6 +243,7 @@
         }
         if (key === "id") {
           output.id = cleanString(value || "", 80);
+          if (output.id && !/^[A-Za-z0-9_-]{1,80}$/.test(output.id)) throw new Error(`Identificador inválido em ${key}.`);
         } else if (typeof value === "string") {
           output[key] = cleanString(value, MAX_TEXT[key] || 2000);
         }
@@ -153,21 +283,48 @@
     return { version: 1, pet, vaccines, medications, weights, records };
   }
 
-  function readSavedData() {
-    return StorageService.load();
+  function isValidPhotoValue(value) {
+    return /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=\r\n]+$/.test(value) ||
+      /^[A-Za-z0-9-]{1,80}\/[A-Za-z0-9._-]{1,160}$/.test(value);
   }
 
-  let data = readSavedData();
+  let data = initialData();
+  let lastSavedData = initialData();
   let modalKind = "";
   let editingId = null;
   let modalTrigger = null;
+  let isSaving = false;
   const tabNames = {
     overview: "Visão geral", profile: "Perfil do pet", vaccines: "Vacinas",
     medications: "Remédios", weight: "Peso", records: "Prontuário"
   };
 
-  function saveData() {
-    return StorageService.save(data);
+  async function saveData() {
+    if (isSaving) return false;
+    isSaving = true;
+    const saveButton = $("#modalSave");
+    const originalLabel = saveButton.textContent;
+    saveButton.disabled = true;
+    saveButton.textContent = "Salvando…";
+    $("#syncStatus").textContent = "Sincronizando…";
+    $("#syncStatus").hidden = false;
+    try {
+      await StorageService.save(data);
+      lastSavedData = JSON.parse(JSON.stringify(data));
+      return true;
+    } catch (error) {
+      data = JSON.parse(JSON.stringify(lastSavedData));
+      toast(navigator.onLine === false
+        ? "Sem conexão com a internet. Reconecte-se e tente salvar novamente."
+        : "Não foi possível sincronizar os dados. Verifique a conexão e tente novamente.", true);
+      return false;
+    } finally {
+      isSaving = false;
+      saveButton.disabled = false;
+      saveButton.textContent = originalLabel;
+      $("#syncStatus").hidden = true;
+      $("#syncStatus").textContent = "";
+    }
   }
 
   function escapeHtml(value) {
@@ -289,8 +446,9 @@
   }
 
   function photoMarkup(photo, className = "pet-photo", alt = "Foto do pet") {
-    return photo
-      ? `<img class="${className}" src="${escapeHtml(photo)}" alt="${escapeHtml(alt)}">`
+    const source = photo.startsWith("data:") ? photo : photoUrls.get(photo);
+    return source
+      ? `<img class="${className}" src="${escapeHtml(source)}" alt="${escapeHtml(alt)}">`
       : `<div class="${className}" role="img" aria-label="${escapeHtml(alt)}">🐶</div>`;
   }
 
@@ -301,7 +459,8 @@
     const description = [pet.breed || "Raça não informada", age ? `• ${age}` : ""].filter(Boolean).join(" ");
     $(".pet-name-text").textContent = pet.name || "seu pet";
     $("#topAvatar").textContent = pet.photo ? "" : "🐶";
-    if (pet.photo) $("#topAvatar").innerHTML = `<img src="${escapeHtml(pet.photo)}" alt="" class="top-avatar-photo">`;
+    const photoSource = pet.photo.startsWith("data:") ? pet.photo : photoUrls.get(pet.photo);
+    if (photoSource) $("#topAvatar").innerHTML = `<img src="${escapeHtml(photoSource)}" alt="" class="top-avatar-photo">`;
     else $("#topAvatar").innerHTML = "🐶";
     $("#petSummary").innerHTML = `
       <div class="pet-summary">${photoMarkup(pet.photo)}<div><h3>${escapeHtml(name)}</h3><p>${escapeHtml(description)}</p></div></div>
@@ -401,9 +560,10 @@
       <div class="profile-grid">
         <article class="card profile-hero">${photoMarkup(pet.photo, "pet-photo", `Foto de ${name}`)}<div><p class="eyebrow">NOSSO AMOR DE QUATRO PATAS</p><h2>${escapeHtml(name)}</h2><p>${escapeHtml(pet.breed || "Raça não informada")}${pet.birthDate ? ` · ${escapeHtml(calculateAge(pet.birthDate))}` : ""}</p></div></article>
         <article class="card profile-details"><p class="eyebrow">INFORMAÇÕES</p><h2>Dados do pet</h2><div class="detail-grid">${values.map(([label, value]) => `<div><div class="detail-label">${label}</div><div class="detail-value">${escapeHtml(value || "Não informado")}</div></div>`).join("")}</div></article>
-        <article class="card gallery-card"><div class="card-heading"><div><p class="eyebrow">MOMENTOS ESPECIAIS</p><h2>Galeria de fotos</h2></div><button class="text-button" data-action="add-gallery">＋ Adicionar</button></div><div class="gallery-grid">${pet.gallery.length ? pet.gallery.map((photo, index) => `<img class="gallery-photo" src="${escapeHtml(photo)}" alt="Foto ${index + 1} de ${escapeHtml(name)}">`).join("") : `<p class="gallery-empty">Suas fotos favoritas do ${escapeHtml(name)} podem ficar aqui.</p>`}<button class="gallery-add" data-action="add-gallery" aria-label="Adicionar foto">＋</button></div></article>
-        <article class="card data-tools"><p class="eyebrow">SEUS DADOS, SEU CONTROLE</p><h2>Backup e impressão</h2><p>Exporte uma cópia do prontuário ou importe um backup JSON. Os dados ficam salvos apenas neste navegador.</p><div class="data-buttons"><button class="button button-outline" id="exportButton">↓ Exportar backup</button><button class="button button-outline" id="importButton">↑ Importar backup</button><input id="importFile" type="file" accept="application/json,.json" hidden><button class="button button-outline" id="profilePrintButton">⎙ Imprimir ficha</button></div></article>
+        <article class="card gallery-card"><div class="card-heading"><div><p class="eyebrow">MOMENTOS ESPECIAIS</p><h2>Galeria de fotos</h2></div><button class="text-button" data-action="add-gallery">＋ Adicionar</button></div><div class="gallery-grid">${pet.gallery.map((photo, index) => `<img class="gallery-photo" src="${escapeHtml(photo.startsWith("data:") ? photo : photoUrls.get(photo) || "")}" alt="Foto ${index + 1} de ${escapeHtml(name)}">`).join("") || `<p class="gallery-empty">Suas fotos favoritas do ${escapeHtml(name)} podem ficar aqui.</p>`}<button class="gallery-add" data-action="add-gallery" aria-label="Adicionar foto">＋</button></div></article>
+        <article class="card data-tools"><p class="eyebrow">SEUS DADOS, SEU CONTROLE</p><h2>Backup e impressão</h2><p>Exporte uma cópia do prontuário ou importe um backup JSON. Seus dados são sincronizados com segurança na nuvem.</p><div class="data-buttons"><button class="button button-outline" id="exportButton">↓ Exportar backup</button><button class="button button-outline" id="importButton">↑ Importar backup</button><input id="importFile" type="file" accept="application/json,.json" hidden><button class="button button-outline" id="profilePrintButton">⎙ Imprimir ficha</button></div><div class="account-row"><span class="account-email" id="accountEmail"></span><button class="signout-button" type="button" data-action="sign-out">Sair da conta</button></div></article>
       </div>`;
+    $("#accountEmail").textContent = currentUser.email || "";
   }
 
   function renderVaccines() {
@@ -670,7 +830,7 @@
         return;
       }
       data.pet = { ...data.pet, ...petFields, photo, gallery };
-      if (!saveData()) return;
+      if (!await saveData()) return;
       closeModal();
       renderAll();
       toast("Perfil atualizado com sucesso.");
@@ -718,20 +878,20 @@
       const index = collection.findIndex(item => item.id === editingId);
       if (index >= 0) collection[index] = record;
     } else collection.push(record);
-    if (!saveData()) return;
+    if (!await saveData()) return;
     const savedKind = modalKind;
     closeModal();
     renderAll();
     toast(savedKind === "vaccine" ? "Vacina salva com sucesso." : savedKind === "medication" ? "Medicamento salvo com sucesso." : savedKind === "weight" ? "Pesagem salva com sucesso." : "Registro adicionado ao prontuário.");
   }
 
-  function deleteRecord(collectionName, id) {
+  async function deleteRecord(collectionName, id) {
     const collection = data[collectionName];
     const item = collection.find(entry => entry.id === id);
     if (!item) return;
     if (!window.confirm(`Excluir "${item.name || item.title || item.weight + " kg"}"? Esta ação não pode ser desfeita.`)) return;
     data[collectionName] = collection.filter(entry => entry.id !== id);
-    if (saveData()) {
+    if (await saveData()) {
       renderAll();
       toast("Registro excluído.");
     }
@@ -762,7 +922,7 @@
       const sanitized = validateImportedData(parsed);
       if (!window.confirm("Importar este backup substituirá os dados atuais. Deseja continuar?")) return;
       data = sanitized;
-      if (saveData()) {
+      if (await saveData()) {
         renderAll();
         toast("Backup importado com sucesso.");
       }
@@ -771,6 +931,154 @@
       toast(error instanceof SyntaxError ? "O arquivo não é um JSON válido." : error.message, true);
     }
   }
+
+  let creatingAccount = false;
+  let authLoadUserId = "";
+  let authGeneration = 0;
+
+  function setAuthStatus(message, kind = "") {
+    const status = $("#authStatus");
+    status.textContent = message;
+    status.hidden = !message;
+    status.className = `auth-status${kind ? ` ${kind}` : ""}`;
+  }
+
+  function setAuthMode(isSignup) {
+    creatingAccount = isSignup;
+    $("#authTitle").textContent = isSignup ? "Crie sua conta." : "Seu pet, sempre por perto.";
+    $("#authSwitchText").textContent = isSignup ? "Já tem uma conta?" : "Ainda não tem uma conta?";
+    $("#authModeToggle").textContent = isSignup ? "Entrar" : "Criar conta";
+    $("#authSubmit").textContent = isSignup ? "Criar conta" : "Entrar";
+    $("#authPassword").autocomplete = isSignup ? "new-password" : "current-password";
+    setAuthStatus("");
+  }
+
+  async function activateSession(user) {
+    if (!user || (currentUser?.id === user.id && !$("#appShell").hidden)) return;
+    if (authLoadUserId === user.id) return;
+    authLoadUserId = user.id;
+    const generation = ++authGeneration;
+    currentUser = user;
+    $("#authScreen").hidden = false;
+    $("#appShell").hidden = true;
+    setAuthStatus("Carregando sua carteira…", "loading");
+    try {
+      data = await StorageService.load();
+      if (generation !== authGeneration) return;
+      lastSavedData = JSON.parse(JSON.stringify(data));
+      renderAll();
+      $("#appShell").hidden = false;
+      $("#authScreen").hidden = true;
+      $("#skipLink").href = "#welcomeTitle";
+      $("#authEmail").value = user.email || "";
+      authLoadUserId = "";
+    } catch (error) {
+      if (generation !== authGeneration) return;
+      currentUser = null;
+      authLoadUserId = "";
+      setAuthStatus(navigator.onLine === false
+        ? "Sem conexão com a internet. Conecte-se para carregar seus dados."
+        : "Não foi possível carregar sua carteira. Verifique a conexão e tente novamente.", "error");
+    }
+  }
+
+  function authErrorMessage(isSignup) {
+    if (navigator.onLine === false) return "Sem conexão com a internet. Verifique sua rede e tente novamente.";
+    return isSignup
+      ? "Não foi possível criar sua conta. Confira os dados e tente novamente."
+      : "Não foi possível entrar. Confira seu e-mail e senha.";
+  }
+
+  async function handleAuthSubmit(event) {
+    event.preventDefault();
+    if (!supabaseClient) {
+      setAuthStatus("A conexão com o Supabase ainda não está configurada.", "error");
+      return;
+    }
+    const submit = $("#authSubmit");
+    const email = $("#authEmail").value.trim();
+    const password = $("#authPassword").value;
+    submit.disabled = true;
+    submit.textContent = creatingAccount ? "Criando conta…" : "Entrando…";
+    setAuthStatus(creatingAccount ? "Criando sua conta…" : "Autenticando…", "loading");
+    try {
+      const response = creatingAccount
+        ? await supabaseClient.auth.signUp({ email, password })
+        : await supabaseClient.auth.signInWithPassword({ email, password });
+      if (response.error) {
+        setAuthStatus(authErrorMessage(creatingAccount), "error");
+      } else if (creatingAccount && !response.data.session) {
+        setAuthStatus("Conta criada. Confira seu e-mail para confirmar o cadastro antes de entrar.");
+      } else if (response.data.user) {
+        await activateSession(response.data.user);
+      }
+    } catch (error) {
+      setAuthStatus(authErrorMessage(creatingAccount), "error");
+    } finally {
+      submit.disabled = false;
+      submit.textContent = creatingAccount ? "Criar conta" : "Entrar";
+    }
+  }
+
+  async function signOut() {
+    if (!supabaseClient) return;
+    try {
+      const { error } = await supabaseClient.auth.signOut();
+      if (error) throw error;
+    } catch (error) {
+      toast("Não foi possível sair da conta. Tente novamente.", true);
+    }
+  }
+
+  async function initializeAuthentication() {
+    if (!window.supabase?.createClient) {
+      setAuthStatus("Não foi possível carregar o serviço de autenticação. Verifique sua conexão e recarregue a página.", "error");
+      return;
+    }
+    if (typeof SUPABASE_URL === "undefined" || typeof SUPABASE_ANON_KEY === "undefined" ||
+        !SUPABASE_URL || !SUPABASE_ANON_KEY ||
+        SUPABASE_URL.includes("YOUR_PROJECT_ID") || SUPABASE_ANON_KEY.includes("YOUR_SUPABASE_ANON_KEY")) {
+      setAuthStatus("Configure SUPABASE_URL e SUPABASE_ANON_KEY no arquivo supabase-config.js para começar.", "error");
+      return;
+    }
+
+    try {
+      supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+      });
+    } catch (error) {
+      setAuthStatus("A configuração do Supabase é inválida. Confira a URL e a chave em supabase-config.js.", "error");
+      return;
+    }
+    supabaseClient.auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_OUT") {
+        authGeneration += 1;
+        authLoadUserId = "";
+        currentUser = null;
+        data = initialData();
+        lastSavedData = initialData();
+        photoUrls.clear();
+        $("#appShell").hidden = true;
+        $("#authScreen").hidden = false;
+        $("#skipLink").href = "#authTitle";
+        setAuthStatus("Você saiu da sua conta.");
+      } else if (session?.user) {
+        setTimeout(() => activateSession(session.user), 0);
+      }
+    });
+
+    try {
+      const { data: sessionData, error } = await supabaseClient.auth.getSession();
+      if (error) throw error;
+      if (sessionData.session?.user) await activateSession(sessionData.session.user);
+    } catch (error) {
+      setAuthStatus(authErrorMessage(false), "error");
+    }
+  }
+
+  $("#authForm").addEventListener("submit", handleAuthSubmit);
+  $("#authModeToggle").addEventListener("click", () => setAuthMode(!creatingAccount));
+  initializeAuthentication();
 
   document.addEventListener("click", event => {
     const target = event.target.closest("button");
@@ -795,6 +1103,7 @@
         showModal("pet", "pet");
         setTimeout(() => $("#field-gallery")?.click(), 100);
       }
+      if (action === "sign-out") signOut();
       return;
     }
     if (target.id === "quickAddButton") {
@@ -872,5 +1181,4 @@
     }
   });
 
-  renderAll();
 })();
